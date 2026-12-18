@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="es">
     <head>
         <meta charset="utf-8">
         <meta http-equiv="X-UA-Compatible" content="IE=edge">
@@ -18,6 +18,86 @@
             height: 100%;
             padding: 0;
             margin: 0;
+        }
+        .seguimiento {
+            width: min(330px, calc(100vw - 30px));
+            background: #fff;
+            border-radius: 4px;
+            box-shadow: 0 1px 5px rgba(0, 0, 0, 0.4);
+            color: #222;
+            font: 13px/1.4 Arial, sans-serif;
+        }
+        .leaflet-bottom .seguimiento {
+            margin-bottom: 48px;
+        }
+        .seguimiento summary {
+            cursor: pointer;
+            font-weight: bold;
+            padding: 10px 12px;
+        }
+        .seguimiento-contenido {
+            max-height: min(60vh, 560px);
+            overflow-y: auto;
+            padding: 0 12px 10px;
+        }
+        .seguimiento h2 {
+            border-left: 4px solid #30b65d;
+            font-size: 13px;
+            margin: 10px 0 4px;
+            padding-left: 6px;
+        }
+        .seguimiento h2.pendientes {
+            border-color: #93241f;
+        }
+        .seguimiento ol {
+            list-style: none;
+            margin: 0;
+            padding: 0;
+        }
+        .seguimiento li {
+            border-bottom: 1px solid #eee;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            gap: 2px 8px;
+            padding: 4px 0;
+        }
+        .seguimiento li[hidden] {
+            display: none;
+        }
+        .seguimiento button {
+            background: none;
+            border: 0;
+            color: #075e9b;
+            cursor: pointer;
+            font: inherit;
+            grid-column: 1 / -1;
+            justify-self: start;
+            padding: 2px 0;
+            text-decoration: underline;
+        }
+        .seguimiento button:disabled {
+            color: #666;
+            cursor: not-allowed;
+            text-decoration: none;
+        }
+        .seguimiento button.ver-mas {
+            border: 1px solid #075e9b;
+            border-radius: 4px;
+            font-weight: bold;
+            margin-top: 4px;
+            padding: 6px 8px;
+            text-decoration: none;
+        }
+        .seguimiento button.ver-mas[aria-expanded="true"] {
+            background: #fff;
+            bottom: 0;
+            position: sticky;
+            z-index: 1;
+        }
+        .seguimiento p {
+            color: #555;
+            font-size: 12px;
+            margin: 6px 0;
         }
         </style>
         <title>Espacios Públicos - Desmalezado</title>
@@ -574,6 +654,140 @@
         });
         bounds_group.addLayer(layer_ZonasRealizadasMasdeunmes_9);
         map.addLayer(layer_ZonasRealizadasMasdeunmes_9);
+        var controlSeguimiento = L.control({position: 'bottomleft'});
+        controlSeguimiento.onAdd = function() {
+            var panel = L.DomUtil.create('details', 'seguimiento');
+            panel.open = true;
+            var titulo = document.createElement('summary');
+            titulo.textContent = 'Seguimiento de desmalezado';
+            panel.appendChild(titulo);
+            var contenido = L.DomUtil.create('div', 'seguimiento-contenido', panel);
+            var botonPendientes;
+
+            function agregarSeccion(tituloSeccion, features, capa, recientes) {
+                var encabezado = document.createElement('h2');
+                encabezado.textContent = tituloSeccion;
+                if (!recientes) encabezado.className = 'pendientes';
+                contenido.appendChild(encabezado);
+
+                var capasPorFeature = new Map();
+                capa.eachLayer(function(layer) {
+                    capasPorFeature.set(layer.feature, layer);
+                });
+                var registros = [];
+                var sinFecha = 0;
+                features.forEach(function(feature, indice) {
+                    var propiedades = feature.properties || {};
+                    var fecha = propiedades.Fecha;
+                    var fechaValida = typeof fecha === 'string' &&
+                        /^\d{4}-\d{2}-\d{2}$/.test(fecha);
+                    if (fechaValida) {
+                        var parsed = new Date(fecha + 'T00:00:00Z');
+                        fechaValida = !isNaN(parsed.getTime()) &&
+                            parsed.toISOString().slice(0, 10) === fecha;
+                    }
+                    if (!fechaValida) {
+                        sinFecha++;
+                        return;
+                    }
+                    registros.push({
+                        propiedades: propiedades,
+                        indice: indice,
+                        layer: capasPorFeature.get(feature)
+                    });
+                });
+                registros.sort(function(a, b) {
+                    var comparacion = a.propiedades.Fecha.localeCompare(b.propiedades.Fecha);
+                    return (recientes ? -comparacion : comparacion) || a.indice - b.indice;
+                });
+                if (registros.length) {
+                    var lista = document.createElement('ol');
+                    if (!recientes) lista.id = 'seguimiento-pendientes';
+                    (recientes ? registros.slice(0, 6) : registros).forEach(function(registro, indice) {
+                        var item = document.createElement('li');
+                        item.hidden = !recientes && indice >= 6;
+                        var nombre = document.createElement('span');
+                        nombre.textContent = registro.propiedades.Nombre || 'Sin nombre';
+                        var fecha = document.createElement('time');
+                        fecha.dateTime = registro.propiedades.Fecha;
+                        fecha.textContent = registro.propiedades.Fecha.split('-').reverse().join('/');
+                        var boton = document.createElement('button');
+                        boton.type = 'button';
+                        boton.textContent = 'Ver en el mapa';
+                        boton.setAttribute('aria-label', 'Ver en el mapa: ' + nombre.textContent);
+                        if (!registro.layer || !registro.layer.getBounds ||
+                                !registro.layer.getBounds().isValid()) {
+                            boton.disabled = true;
+                            boton.textContent = 'Ubicación no disponible';
+                            boton.setAttribute('aria-label', 'Ubicación no disponible: ' + nombre.textContent);
+                        } else {
+                            boton.addEventListener('click', function() {
+                                if (!map.hasLayer(capa)) map.addLayer(capa);
+                                var mapaRect = map.getContainer().getBoundingClientRect();
+                                var panelRect = panel.getBoundingClientRect();
+                                var espacioDerecha = mapaRect.right - panelRect.right;
+                                var paddingSuperiorIzquierdo = [30, 30];
+                                var paddingInferiorDerecho = [30, 30];
+                                if (espacioDerecha >= 350) {
+                                    paddingSuperiorIzquierdo[0] = panelRect.right - mapaRect.left + 30;
+                                } else {
+                                    paddingInferiorDerecho[1] = mapaRect.bottom - panelRect.top + 30;
+                                }
+                                map.fitBounds(registro.layer.getBounds(), {
+                                    paddingTopLeft: paddingSuperiorIzquierdo,
+                                    paddingBottomRight: paddingInferiorDerecho,
+                                    maxZoom: 17,
+                                    animate: false
+                                });
+                                registro.layer.openPopup();
+                            });
+                        }
+                        item.appendChild(nombre);
+                        item.appendChild(fecha);
+                        item.appendChild(boton);
+                        lista.appendChild(item);
+                    });
+                    contenido.appendChild(lista);
+                    if (!recientes && registros.length > 6) {
+                        botonPendientes = document.createElement('button');
+                        botonPendientes.type = 'button';
+                        botonPendientes.className = 'ver-mas';
+                        botonPendientes.setAttribute('aria-controls', lista.id);
+                        botonPendientes.setAttribute('aria-expanded', 'false');
+                        botonPendientes.textContent = 'Ver más registros que requieren actualización (' + (registros.length - 6) + ')';
+                        botonPendientes.addEventListener('click', function() {
+                            var expandido = botonPendientes.getAttribute('aria-expanded') === 'true';
+                            Array.prototype.forEach.call(lista.children, function(item, indice) {
+                                if (indice >= 6) item.hidden = expandido;
+                            });
+                            botonPendientes.setAttribute('aria-expanded', String(!expandido));
+                            botonPendientes.textContent = expandido ?
+                                'Ver más registros que requieren actualización (' + (registros.length - 6) + ')' :
+                                'Mostrar solo 6 registros';
+                        });
+                    }
+                } else {
+                    var vacio = document.createElement('p');
+                    vacio.textContent = 'No hay registros con fecha válida.';
+                    contenido.appendChild(vacio);
+                }
+                if (sinFecha) {
+                    console.warn(tituloSeccion + ': ' + sinFecha + (sinFecha === 1 ?
+                        ' registro sin fecha válida, no incluido.' :
+                        ' registros sin fecha válida, no incluidos.'));
+                }
+            }
+
+            agregarSeccion('Últimos realizados (menos de un mes)',
+                json_ZonasRealizadasMenosdeunmes_8.features, layer_ZonasRealizadasMenosdeunmes_8, true);
+            agregarSeccion('Requieren actualización (más de un mes)',
+                json_ZonasRealizadasMasdeunmes_9.features, layer_ZonasRealizadasMasdeunmes_9, false);
+            if (botonPendientes) contenido.appendChild(botonPendientes);
+            L.DomEvent.disableClickPropagation(panel);
+            L.DomEvent.disableScrollPropagation(panel);
+            return panel;
+        };
+        controlSeguimiento.addTo(map);
         function pop_ZonasProgramadas_10(feature, layer) {
             var popupContent = '<table>\
                     <tr>\
